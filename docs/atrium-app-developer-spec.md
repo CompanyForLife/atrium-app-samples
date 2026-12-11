@@ -172,8 +172,8 @@ Return **HTTP 2xx** quickly. Do long work asynchronously. Treat `deliveryId` as 
 | Your status | COHO |
 |---|---|
 | `2xx` | Success |
-| Timeout, `408`, `429`, `5xx` | Lifecycle, schedule and `atrium.test`: retry with backoff, then dead-letter. On `429`, COHO honours your `Retry-After` (capped at 60s). Mapped `event.*` deliveries use the Public API webhook retry schedule and do not read `Retry-After`. |
-| `401` / `403` / `400` | No retry for lifecycle, schedule and `atrium.test`. Mapped `event.*` deliveries retry non-2xx responses (including these) on the Public API webhook schedule. |
+| Timeout, `408`, `429`, `5xx` | Lifecycle, schedule and `atrium.test`: retry with backoff, then dead-letter. On `429`, COHO honours your `Retry-After` (capped at 60s). Mapped `event.*` deliveries use the same longer retry schedule as organisation webhooks and do not read `Retry-After`. |
+| `401` / `403` / `400` | No retry for lifecycle, schedule and `atrium.test`. Mapped `event.*` deliveries retry non-2xx responses (including these) on the organisation webhook retry schedule. |
 | `404` on **setup** | Connect fails and rolls back |
 
 Health is **app-scoped** (one probe per app base URL). After the first not-OK result the app is
@@ -243,11 +243,11 @@ The catalogue will grow. Ignore unknown keys.
 
 Connect materialises a connection-owned webhook subscription for mapped domain event keys. Existing installs are backfilled on the next delivery attempt if the endpoint is missing.
 
-Mapped domain events are always delivered through the Public API webhook pipeline (durable delivery records, the same long retry schedule as organisation webhooks, and COHO support can replay a delivery). The POST still uses the Atrium envelope and `X-Atrium-*` signing with the connection `signingSecret`. Delivery also requires the connection API key to hold the matching read scope (`conversations.read`, `tenancies.read`, `onboarding.read`, `properties.read`, `maintenance.read`, or `organisation.read`). The Store guided manifest builder auto-adds that matching read scope to `requestedCapabilities` when you tick an event checkbox (so delivery is not skipped after connect).
+Mapped domain events are delivered through COHO's organisation webhook delivery (each delivery is recorded, uses the same long retry schedule as organisation webhooks, and can be replayed by COHO support). The POST still uses the Atrium envelope and `X-Atrium-*` signing with the connection `signingSecret`. Delivery also requires the connection API key to hold the matching read scope (`conversations.read`, `tenancies.read`, `onboarding.read`, `properties.read`, `maintenance.read`, or `organisation.read`). The Store guided manifest builder auto-adds that matching read scope to `requestedCapabilities` when you tick an event checkbox (so delivery is not skipped after connect).
 
 Public catalogue mapping: `message.created` -> `conversation.message_sent`; other domain keys use the same string as the Public API event type (`tenancy.started`, `tenancy.ended`, `tenancy.updated`, `onboarding.updated`, `onboarding.completed`, `onboarding.cancelled`, `property.updated`, `room.availability.changed`, `maintenance.created`, `organisation.updated`).
 
-`atrium.test`, schedules, and lifecycle webhooks keep the Atrium delivery retry rules in section 3.1.
+`atrium.test`, schedules, and lifecycle webhooks are sent directly, with the shorter retry rules in the response table above.
 
 #### Event `data` shapes
 
@@ -657,8 +657,11 @@ What timers cost over a 30-day month:
 | One read every hour | 720 |
 | Re-reading 20 items every minute | 864,000 |
 | A failing read every 25 seconds that writes an error log each time | ~177,000 (failed reads are free; logs after the first 500/day cost 2) |
+| Full read of a 200-record list every hour at `pageSize=10` (20 calls a run) | 14,400 |
+| Full read of a 200-record list every hour at `pageSize=100` (2 calls a run) | 1,440 |
+| Full read of a 200-record list once a day at `pageSize=100` (2 calls a run) | 60 |
 
-The last two rows are real patterns from apps we have seen. They are the two mistakes to avoid.
+The "re-reading 20 items" and "failing read" rows are real patterns from apps we have seen. They are the two mistakes to avoid. The 200-record rows show why page size and full-read frequency matter: every page is a separate read.
 
 #### Find out what changed (in order of preference)
 
@@ -682,7 +685,10 @@ The last two rows are real patterns from apps we have seen. They are the two mis
 #### Rules for any loop
 
 - **Never re-read every item on a timer.** Find what changed first (above), then read only those items.
-- **Minimum intervals when you must poll:** 5 minutes for messaging, 15 minutes for lists, hourly for reports and summaries. COHO schedules for private apps are already capped at hourly (§2). If you run your own timer, the same intervals apply.
+- **Always request `pageSize=100` on list calls.** Every page is one read, and several lists default to 10 per page, so reading 200 rooms at the default costs 20 credits instead of 2. Public list endpoints accept up to 100 (conversations accept more).
+- **Full reads of reference lists at most once a day.** Users, properties, rooms, property ownerships and similar lists change rarely. Read the whole list at most once a day, save it with the time you read it, and keep it current from events and change-filtered polls in between. Start-up counts towards the same limit: on restart, load your saved copy and do a full read only if the last one was more than a day ago.
+- **Minimum intervals when you must poll:** 5 minutes for messaging, 15 minutes for lists, hourly for reports and summaries. These apply only to change-filtered polls (`afterTime` / `updatedAfter`, or newest-first paging that stops at your boundary). They never permit a full re-read of a list: "hourly for reports" means an hourly change-filtered poll, not reading every room hourly. COHO schedules for private apps are already capped at hourly (§2). If you run your own timer, the same intervals apply.
+- **Keep detail reads.** Once you have read a record (for example `GET /leads/{guid}`), save it and serve it from your saved copy. Read it again only when an event or a change-filtered poll says it changed.
 - **Keep the tracked set small.** Stop following an item once it is finished (viewing booked or cancelled, issue resolved, conversation archived) or after 14 days with no change.
 - **`404` means gone.** Remove the reference from your saved state and never request it again.
 - **`400` means the input is wrong.** Fix the input or skip the record. Do not retry it.
@@ -693,10 +699,13 @@ The last two rows are real patterns from apps we have seen. They are the two mis
 
 #### Usage check before you ship
 
-Before converting a Draft (step 6 of the builder workflow) or sending a hosted update, list every timer, schedule and event handler in the app. For each one, write down how often it runs, the calls it makes each run (reads and writes) and the credits per month. Show that to the builder. Rework the design if any line:
+Before converting a Draft (step 6 of the builder workflow) or sending a hosted update, list every timer, schedule and event handler in the app. For each one, write down how often it runs, the calls it makes each run (reads and writes) and the credits per month. Count calls per run as pages x lists, not one per list: a list read is `max(1, ceil(records / pageSize))` calls (an empty list still costs one call), using the organisation's real record counts (ask the builder, or read the `totalCount` from one page). Show that to the builder. Rework the design if any line:
 
 - polls more often than the minimum intervals above (event handlers run when events arrive; they still need a credit estimate);
 - reads every item of a list it has already seen;
+- reads a full list more than once a day;
+- calls a list without `pageSize=100`;
+- reads a record again without an event or change filter saying it changed;
 - retries a `404` or `400`;
 - logs inside a loop;
 - or comes to more than 10,000 credits a month without the builder agreeing to it.
@@ -888,7 +897,7 @@ Set price on **Build an app** / **Edit listing** (not in listing marketing copy)
 |---|---|---|
 | Public API (`public-api` policy) | 100 requests / minute | Client IP |
 | MCP (`X-Coho-Api-Client` only) | 100 requests / minute | User id, else IP |
-| COHO -> your app | Lifecycle, schedule, and `atrium.test`: retries on `429` (honours `Retry-After`, capped at 60s), then dead-letter. Mapped `event.*`: uses the Public API webhook retry schedule and does not read `Retry-After` (see 3.1). | Per delivery |
+| COHO -> your app | Lifecycle, schedule, and `atrium.test`: retries on `429` (honours `Retry-After`, capped at 60s), then dead-letter. Mapped `event.*`: uses the organisation webhook retry schedule and does not read `Retry-After` (see 3.1). | Per delivery |
 
 There is **no per-connection Atrium quota** yet. Do not assume a private bucket. HTTP `429` from Public API should be retried with backoff, same as COHO retries `429` from you.
 
