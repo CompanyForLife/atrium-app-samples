@@ -149,9 +149,14 @@
 }
 
 /* ---------- Base ---------- */
+html {
+	overflow-x: hidden;
+}
 .at-app {
 	margin: 0;
 	padding: var(--at-space-5);
+	max-width: 100%;
+	overflow-x: hidden;
 	background: var(--at-surface);
 	color: var(--at-text);
 	font-family: var(--at-font);
@@ -162,6 +167,10 @@
 .at-app *::before,
 .at-app *::after {
 	box-sizing: border-box;
+}
+.at-app code {
+	overflow-wrap: anywhere;
+	word-break: break-word;
 }
 .at-app h1, .at-app h2, .at-app h3 {
 	margin: 0 0 var(--at-space-3);
@@ -184,9 +193,9 @@
    every state side by side; apps may use them too, e.g. for a selected row). */
 
 /* ---------- Layout ---------- */
-.at-stack { display: flex; flex-direction: column; gap: var(--at-space-5); }
+.at-stack { display: flex; flex-direction: column; gap: var(--at-space-5); min-width: 0; }
 .at-stack--tight { gap: var(--at-space-3); }
-.at-inline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--at-space-3); }
+.at-inline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--at-space-3); min-width: 0; }
 .at-inline--end { justify-content: flex-end; }
 .at-inline--between { justify-content: space-between; }
 
@@ -196,10 +205,12 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--at-space-4);
+	min-width: 0;
 	padding-bottom: var(--at-space-4);
 	margin-bottom: var(--at-space-5);
 	border-bottom: 1px solid var(--at-border);
 }
+.at-header > * { min-width: 0; }
 .at-header__title { margin: 0; font-size: var(--at-text-xl); font-weight: var(--at-weight-heavy); letter-spacing: -0.01em; }
 .at-header__subtitle { margin: 0; color: var(--at-text-subtle); font-size: var(--at-text-sm); }
 

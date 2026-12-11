@@ -37,6 +37,10 @@ Use the [public Atrium design system](https://docs.coho.life/atrium-design/) and
 
 The checklist uses keyboard-accessible Move up/Move down controls. Saves use an app-owned page token and retain the previous order on failure. COHO supplies the quick-view close control.
 
+## Background work and credits
+
+Every Public API call uses the installing organisation's credits (1 per read, 2 per write; `atrium/logs` free for the first 500 successful writes per connection per UTC day, then 2). If the app does anything without a manager present, use [`src/sync.js`](./src/sync.js): it filters `message.created` events, builds `afterTime` / `updatedAfter` values, enforces minimum poll intervals, forgets references that return 404, backs off after repeated failures and logs each problem at most once a day. See [developer spec §5.7](../../docs/atrium-app-developer-spec.md#57-credits-and-keeping-in-sync).
+
 ## Store listing
 
 Edit listing fields in Atrium (Build an app / Edit listing). The optional [store/](./store/) folder stages example copy before upload. See the developer spec's Your Store card section for icon and screenshot requirements.
