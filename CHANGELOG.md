@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-11 - credits and keeping in sync (section 5.7), event payloads, organisation details
+
+- Developer spec section 5.7 "Credits and keeping in sync": credit cost table (1 per read, 2 per write, `atrium/logs` free for the first 500 successful writes per connection per UTC day), what timers cost per month, events first, then `afterTime` / `updatedAfter` change filters, then newest-first paging; per-resource change table; rules for any loop (minimum poll intervals, 404 forget, 400 no retry, back off, log once per problem per day); usage check before you ship
+- Builder workflow step 5 and hello-node AGENTS point background work at section 5.7
+- hello-node: new `src/sync.js` helpers (poll intervals, change-since checkpoints, tracked-set pruning, status classification, log de-duplication, `message.created` filtering) with `src/sync.test.js`; README "Background work and credits"
+- Events: `organisation.updated` key and payload; `message.created` gains `senderRole`, `contextType`, `propertyReference`, `isNewConversation`, `isAutomated`; mapped domain events go through the Public API webhook pipeline (matching read scope required) and their retry rules are documented separately from lifecycle / schedule / `atrium.test`
+- Public API notes: `GET` / `PATCH /v1.1/public/organisation` (public details and logo), `PUT atrium/connection/badge`, recipient references on send, app-connection sends leave read state unchanged, OpenAPI JSON link for agents
+- Manifest: omit `config.mode` when the app has no native config; do not set `config.browserBaseUrl` for COHO-hosted apps; listing categories are a fixed list; data location is required
+- Hosting: production soft-launch frame-ancestors pair (`ATRIUM_FRAME_ANCESTORS` vs single `ATRIUM_PARENT_ORIGIN`); first-provision behaviour for required runtime env keys
+- Quick view: how to trust usage-token identity from the signed launch query
+- hello-node `assets/atrium.css`: narrow-frame overflow fixes; hello-dotnet test SDK bump
+- Republish from HouseShare SoT (`289424993d`, includes #6322, #6073, #6577, #6593, #6594)
+
 ## 2026-11-06 - manager-only audience for Atrium apps
 
 - Developer spec §1: Audience callout - apps open only for signed-in managers (Store / My apps); tenants, owners, and guests cannot use them; guest-facing products need a standalone site that may use Public API v1.1

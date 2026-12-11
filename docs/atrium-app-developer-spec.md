@@ -16,7 +16,7 @@ Use this order almost every time — including when an AI (Claude / Cursor / sim
 2. **Clarify** only what you need (surfaces, events, Public API capabilities). Prefer a web app with a quick view (§6).
 3. **Register a Draft** in the Store (**Build an app** → Draft): name is enough. Copy the one-time API key, signing secret, API base URL, connection reference, and setup secret from the Draft creation response.
 4. **Give it a Store icon** unless one already exists. Produce an icon (your own artwork or an image model; follow Your Store card below) and upload it on Build an app / Edit listing. Do **not** leave the initials tile (e.g. "AL", "CB") - that is the no-icon fallback, not a finished look. See section 6 Your Store card. You edit your own listing in the Store; a local `store/` folder is optional, not required.
-5. **Build against that Draft** (local process + Public API). Tell the builder they can try it in COHO once health / lifecycle / quick view work — see §10.
+5. **Build against that Draft** (local process + Public API). Tell the builder they can try it in COHO once health / lifecycle / quick view work — see §10. Anything that runs without a manager (timers, schedules, events) must follow §5.7: use events or change filters, never re-read everything on a timer, and run the usage check before step 6.
 6. **Only then** ask about converting Draft → real: set a Base URL (self-host), or choose Hosted source (public GitHub / private GitHub + Connect / zip) per §5.5–§5.6.
 7. **Before a public catalogue listing:** fill the **publisher profile** once (country, support site and hours, privacy policy URL, sub-processors URL, licence — Atrium standard or your own terms), finish Edit listing (data location, a plain-English reason for each requested permission, screenshots, copy), then **Submit for approval**. Partner and hosted apps stay Draft until that submit; public-intent submissions remain `InReview + Private` until approval. Organisation-owned self-hosted apps may already be `Listed + Private` for dogfood — see §6 Your Store card.
 
@@ -100,12 +100,12 @@ This sample is a **web app** (quick view). That is the default for almost every 
 | `operations` | Optional. Named endpoints COHO may call on your app through the app-operations gateway (Public API + MCP). See §3.5. Omit or `[]` when unused. |
 | `runtimeEnv` | Optional. Declared Hosting runtime env keys: `[{ "name", "secret", "description", "required" }]`. Values are set via the runtime-env API, not in the manifest. Required keys must be set before a Ready hosted app re-provisions. See [Runtime secrets (Hosting)](#runtime-secrets-hosting). |
 | `config.schemaPath` / `getPath` / `putPath` | Optional app-owned **light** prefs only (a handful of scalars). Store proxies signed GET/PUT. Omit when unused. Serious UI is quick view, not this form. |
-| `config.browserBaseUrl` | Public HTTPS origin for hosted app UI. Runtime webhooks and config remain on the private registered base URL. |
+| `config.browserBaseUrl` | Public HTTPS origin for hosted app UI. Runtime webhooks and config remain on the private registered base URL. **Do not set this for COHO-hosted apps** — Hosting injects and preserves it. |
 | `config.externalConfigureUrl` | Optional new-tab configure path on the browser base URL. |
 | `config.quickViewPath` | In-COHO iframe path. **Default for almost all apps.** Omit only for rare background agents (webhooks + API + optional light prefs). See §6. |
 | `config.openPresentation` | When `quickViewPath` is set: `full` \| `modal` \| `side`. Store defaults to `modal` if omitted. |
 
-`config.mode` is one or more of `native`, `external`, `embedded`, joined with `+` when combined (for example `native+embedded`). The legacy value `both` means native + external.
+`config.mode` is one or more of `native`, `external`, `embedded`, joined with `+` when combined (for example `native+embedded`). The legacy value `both` means native + external. Omit `mode` (or the whole `config` object) when the app does not serve native config: connect will not call `schemaPath` / `getPath` / `putPath`. A missing `mode` is not treated as `native`, unless `config` declares `schemaPath`, `getPath` or `putPath` (older manifests that relied on the native default).
 
 Browser URLs are HTTPS only in non-local environments. Self-host runtime base
 URLs are also HTTPS; COHO Hosting may mint a private HTTP runtime base URL
@@ -172,8 +172,8 @@ Return **HTTP 2xx** quickly. Do long work asynchronously. Treat `deliveryId` as 
 | Your status | COHO |
 |---|---|
 | `2xx` | Success |
-| Timeout, `408`, `429`, `5xx` | Retry with backoff, then dead-letter. On `429`, COHO honours your `Retry-After` (capped at 60s) |
-| `401` / `403` / `400` | No retry |
+| Timeout, `408`, `429`, `5xx` | Lifecycle, schedule and `atrium.test`: retry with backoff, then dead-letter. On `429`, COHO honours your `Retry-After` (capped at 60s). Mapped `event.*` deliveries use the Public API webhook retry schedule and do not read `Retry-After`. |
+| `401` / `403` / `400` | No retry for lifecycle, schedule and `atrium.test`. Mapped `event.*` deliveries retry non-2xx responses (including these) on the Public API webhook schedule. |
 | `404` on **setup** | Connect fails and rolls back |
 
 Health is **app-scoped** (one probe per app base URL). After the first not-OK result the app is
@@ -234,9 +234,20 @@ Published event keys (subscribe via `triggers.events`; delivery requires the Sto
 | `room.availability.changed` | Room `AvailableFrom` is persisted with a new value (any manager / Public API / occupancy path that saves that change) |
 | `maintenance.created` | A maintenance issue is created (including convert-from-conversation) |
 | `message.created` | A conversation message is saved as Sent (references only; no body) |
+| `organisation.updated` | The organisation's public details change (company name, public email, public telephone, website or logo), from the manager settings screens or `PATCH /v1.1/public/organisation` |
 | `atrium.test` | Manager hits **Run test** in the Store (not a domain event) |
 
 The catalogue will grow. Ignore unknown keys.
+
+#### Public webhook pipeline
+
+Connect materialises a connection-owned webhook subscription for mapped domain event keys. Existing installs are backfilled on the next delivery attempt if the endpoint is missing.
+
+Mapped domain events are always delivered through the Public API webhook pipeline (durable delivery records, the same long retry schedule as organisation webhooks, and COHO support can replay a delivery). The POST still uses the Atrium envelope and `X-Atrium-*` signing with the connection `signingSecret`. Delivery also requires the connection API key to hold the matching read scope (`conversations.read`, `tenancies.read`, `onboarding.read`, `properties.read`, `maintenance.read`, or `organisation.read`). The Store guided manifest builder auto-adds that matching read scope to `requestedCapabilities` when you tick an event checkbox (so delivery is not skipped after connect).
+
+Public catalogue mapping: `message.created` -> `conversation.message_sent`; other domain keys use the same string as the Public API event type (`tenancy.started`, `tenancy.ended`, `tenancy.updated`, `onboarding.updated`, `onboarding.completed`, `onboarding.cancelled`, `property.updated`, `room.availability.changed`, `maintenance.created`, `organisation.updated`).
+
+`atrium.test`, schedules, and lifecycle webhooks keep the Atrium delivery retry rules in section 3.1.
 
 #### Event `data` shapes
 
@@ -294,9 +305,28 @@ The catalogue will grow. Ignore unknown keys.
   "messageGuid": "00000000-0000-0000-0000-000000000001",
   "conversationReference": "message-abcde",
   "medium": "email",
+  "senderRole": "applicant",
+  "contextType": "lead",
+  "propertyReference": "12-example-street-abcde",
+  "isNewConversation": false,
+  "isAutomated": false,
   "createdAt": "2026-10-05T08:00:00Z"
 }
 ```
+
+`event.organisation.updated`:
+
+```json
+{
+  "organisationReference": "example-lettings-abcde",
+  "updatedFields": ["companyName", "logoUrl"],
+  "updatedAt": "2026-10-05T08:00:00Z"
+}
+```
+
+`updatedFields` lists the public detail fields that changed, using the `GET /v1.1/public/organisation` names: `companyName`, `publicEmail`, `publicTelephoneNumber`, `website`, `logoUrl`. Values are not in the payload: re-read `GET /v1.1/public/organisation` (no scope needed) when a field you show has changed.
+
+`senderRole`: `applicant` | `housemate` | `manager` | `individual` | `supplier` | `owner` | `frontDesk` | `other`. `contextType`: `message` | `maintenance` | `onboarding` | `moveOut` | `lead` | `viewing` (historic) | `other`. `propertyReference` is null when the conversation has no property. Filter on these fields before you call the Public API: most apps only need to read the messages of one conversation, and only when the sender is someone they care about.
 
 `schedule.<key>` (COHO cron tick):
 
@@ -359,21 +389,23 @@ The Store shows healthy / degraded / paused with the latest message. Catalogue l
 
 - Base: `{apiBaseUrl}/v1.1/public/`
 - Auth: `Authorization: Bearer <apiKey>` from setup
-- OpenAPI: [Scalar COHO Public API 1.1](https://api.coho.life/scalar) — authoritative for request/response shapes
+- OpenAPI: [`/openapi/public-1.1.json`](https://api.coho.life/openapi/public-1.1.json) — authoritative for request/response shapes (agents should read this JSON, not the Scalar HTML UI at `/scalar`)
 - Use Guids / references from the API — never database integer ids.
 - `GET /v1.1/public/conversations?afterTime=` returns conversations whose last activity is after that UTC time.
-- Conversation messages include `medium` and `isAutomated`. `isAutomated` is `true` when the sender is an App Connection principal (Store-connected app), otherwise `false`.
+- Conversation messages include `medium` and `isAutomated`. `isAutomated` is `true` only when the sender is an App Connection principal (Store-connected app). Organisation API keys are not app connections, so they return `false`. Stamp automated replies by sending with the API key from an installed Atrium app connection.
 - `POST /v1.1/public/conversations` accepts `medium` `COHO_MESSENGER` (default), `EMAIL`, `SMS`, or `WHATSAPP`. Email/SMS broadcasts require `AllowReplies=false`. SMS send calculates segments and debits landlord SMS credits server-side (optional `GET /organisation/credits?type=SMS` and `POST /organisation/sms-credit-quote` with `body` to inspect cost). There is no client `SmsSettings` field on create. WhatsApp needs an active org connection.
 - `GET /v1.1/public/conversations/{reference}/messages?includeDrafts=true` includes Draft messages; `DELETE .../messages/{messageGuid}` removes a draft; `PATCH .../messages/{messageGuid}` updates a draft and/or promotes it to Sent.
 - Property tenants, tenancy tenants, and conversation recipients expose `messagingRestricted`. Create and sent replies refuse restricted housemates (maintenance threads stay writable).
-- `POST /v1.1/public/conversations/{reference}/messages` replies on an existing thread. Optional `files`, `idempotencyKey` (Redis, 24h), and per-recipient `recipients` (`sent` / `skipped` / `noEmail`). Public API send does not mark the thread read for the sender. SMS rejects attachments; WhatsApp allows at most one; email and COHO Messenger allow up to 10. Sent WhatsApp replies enqueue the existing manager WhatsApp follow-up.
+- `POST /v1.1/public/conversations/{reference}/messages` replies on an existing thread. Optional `files`, `idempotencyKey` (Redis, 24h), and per-recipient `recipients` (`sent` / `skipped` / `noEmail`). `recipients` is only on send and draft promotion. `reference` is the person reference, the organisation reference, or the medium address when there is no person. List and get omit `recipients`. This is not email delivery status. Participant references are on `GET /v1.1/public/conversations/{reference}` `users`. Public API send does not mark the thread read for the sender. A send from an app-connection key leaves every manager's read and unread state unchanged, so scheduled or automated messages do not make conversations look unread. SMS rejects attachments; WhatsApp allows at most one; email and COHO Messenger allow up to 10. Sent WhatsApp replies enqueue the existing manager WhatsApp follow-up.
 - `GET /v1.1/public/conversation-merge-tags` lists standard `[COHO:...]` merge tags plus the `[COHO:CUSTOM:` prefix.
 - `GET /v1.1/public/properties?propertyTags=` ANDs the listed tags against property or building tags (room tags do not match).
 - `PATCH /v1.1/public/properties/{reference}` updates listing copy (headline, description, amenities, term months, bills). `PATCH .../rooms/{roomReference}` can attach already-uploaded image references to the gallery. `POST .../rooms/{roomReference}/availability` wraps `MarkAsAvailableFrom` / `MarkAsUnavailable`.
 - Property tenants include `gender`, approved `occupation`, interest references, and optional profile `image.reference`. Fetch bytes with `GET /v1.1/public/images/{reference}/signed-url` (file images stay on `GET /v1.1/public/files/{reference}/signed-url`). `PATCH .../tenants/{tenancyTenantGuid}/photo` sets that photo from an uploaded image reference.
 - Creating a maintenance issue accepts `files` (new upload) and `fileReferences` (already-uploaded conversation files), matching convert-from-conversation.
 - Info boxes expose `managedByApp`. Only the creating App Connection (same Atrium app) may patch or delete an app-owned box; other apps receive 403.
-- `POST /v1.1/public/organisation/notify-managers` sends an in-app notification (`organisation.write`) with a same-origin `linkPath` starting with `/`.
+- `POST /v1.1/public/organisation/notify-managers` sends an in-app notification (`organisation.write`) with a same-origin `linkPath` starting with `/`. Example deep link to the connection's My apps page: `/manage/o/<organisationReference>/atrium?tab=my-apps&connection=<connectionReference>` (do not prefix `/app` in `linkPath`; COHO adds the web base). That opens the manage page for the connection; it does not auto-launch quick view.
+- `PUT /v1.1/public/atrium/connection/badge` with `{ "count": 0..99 }` sets an app-owned content badge on that connection's My apps / dock tile (`0` clears). Auth is the connection API key (same as `atrium/logs`). Integer only — no tenant names or copy. This is separate from platform attention (pending permissions, unhealthy, and so on). Live manager sessions update over websocket; there is no poll-into-the-app route.
+- `GET /v1.1/public/organisation` returns the organisation's public details, including `logoUrl` (public URL, null when no logo). `PATCH /v1.1/public/organisation` (`organisation.write`) updates any of `companyName`, `publicEmail`, `publicTelephoneNumber`, `website` and `logoImage`; omit a field to keep it. Send `""` to clear the public email, telephone number or website. Clearing `companyName` stores the legal company name instead (refused when there is none). It uses the same checks as the manager Company Settings screen: email format, UK or international phone format, and a real website address (`agency.co.uk` is stored as `https://agency.co.uk`; emails and `ftp:`/`javascript:` are refused). To set the logo: (1) `GET /v1.1/public/files/presigned-upload-url?filename=logo.png&fileType=image/png`; (2) `PUT` the bytes to `presignedUrl` with header `Content-Type: image/png` (the URL lasts 10 minutes); (3) `PATCH /v1.1/public/organisation` with `"logoImage": [{ "key": "<key from step 1>", "originalFilename": "logo.png", "type": "image" }]` within 7 days (same promote path as other Public API images and the manager organisation logo). `logoImage` is a one-item array so `"logoImage": []` (or `[{ "deleted": true }]`) can clear the current logo; omit/null keeps it. The response is the updated organisation; the change shows in COHO history and fires `organisation.updated` (section 3.4).
 - `GET /v1.1/public/guarantors` pages organisation guarantor details (`tenancies.read`). Org-wide Right to Rent remains `GET /v1.1/public/right-to-rent/report`.
 - Creating or converting a maintenance issue returns `tenantUrl` only when the issue is shared with the tenant.
 - Maintenance issues include `assignedOrganisationPersonGuid`, `supplierGuid` and `updated`; `GET maintenance` accepts `detailedStatuses`. Viewings include their state (`agreedDate`, `invitedByManager`, `applicantResponse`, `managerResponse`, `outcome`, `proposedDateSet`), assignee and timestamps. Tenancy tenants include `cohoAccountStatus` and `dateInvitedToCoho`. `GET organisation/users` includes `personReference`, which matches the usage token's `personReference` claim.
@@ -406,7 +438,9 @@ Partner publisher public API is not shipped yet (manage + MCP only; MCP: `GetPub
 }
 ```
 
-`level`: `debug` | `info` | `warning` | `error`. Store logs are operational history on the connection; they are **not** the main COHO history table. The customer attention red-dot is driven by live actionable states (pending permissions, setup incomplete, unhealthy, last run failed, access blocked), not by Warning/Error log volume.
+`level`: `debug` | `info` | `warning` | `error`. Store logs are operational history on the connection; they are **not** the main COHO history table.
+
+Each successful log write is free for the first **500** writes per connection per UTC day; further successful writes that day use **2 credits** from the organisation's pool (§5.7). Failed log posts cost nothing. Log what happened (a run finished, a message was sent, a problem started), not every request. Write at most one log per distinct problem per day; never log inside a retry loop. The customer attention red-dot is driven by live actionable states (pending permissions, setup incomplete, unhealthy, last run failed, access blocked), not by Warning/Error log volume.
 
 ### 5.3 Light config (app-owned)
 
@@ -592,14 +626,80 @@ When the Store registers your app as **COHO-hosted**, CodeBuild builds your repo
 | Process UID/GID | Hosting runs the task as **UID 65532 and GID 65532**, matching the `/data` EFS access point. Dockerfile `USER` is overridden. |
 | Setup secret | Read `ATRIUM_SETUP_SECRET` from the environment. Hosting injects it; do not bake it into the image. |
 | Runtime secrets | Optional publisher-set env (API keys, proxy URLs, …). Hosting injects each key on provision — see [Runtime secrets (Hosting)](#runtime-secrets-hosting). Do not bake secrets into the image. |
-| Frame ancestors | Read `ATRIUM_FRAME_ANCESTORS` and set `Content-Security-Policy: frame-ancestors …` from it on quick-view HTML. Hosting injects **one** Store origin for that environment. Do **not** hardcode a domain list in your image. Self-host values: [§6](#self-host-store-origins). |
-| Parent origin | Read `ATRIUM_PARENT_ORIGIN` for `atrium.quickView.close` postMessage. Hosting injects the **same** Store origin as `ATRIUM_FRAME_ANCESTORS`. Self-host: same table as frame ancestors. |
+| Frame ancestors | Read `ATRIUM_FRAME_ANCESTORS` and set `Content-Security-Policy: frame-ancestors …` from it on quick-view HTML. Hosting injects the Store parent(s) for that environment (soft-launch may list manage + legacy apex). Do **not** hardcode a domain list in your image. Self-host values: [§6](#self-host-store-origins). |
+| Parent origin | Read `ATRIUM_PARENT_ORIGIN` for `atrium.quickView.close` postMessage (always one origin). Hosting injects the parent managers open from today. Self-host: [§6](#self-host-store-origins). |
 
 **Why Hosting sets 65532:** the `/data` volume is an EFS access point owned by `65532:65532`. ECS on EC2 chowns an empty mount to the task user. If the process ran as another UID (Node `USER node` at 1000, Microsoft aspnet `USER app` at 1654), the task never starts: `CannotCreateContainerError` / `lchown ... operation not permitted`, and provision times out as Failed. Hosting therefore sets the ECS container `user` to `65532:65532` so those Dockerfiles still boot. Access points also reject `lchown` to the same UID, so Hosting creates `/{app}/.keep` owned by 65532 on the filesystem before the first real task so Docker skips copy+chown on an empty volume. Keep application files readable by that user (avoid `chmod 700` trees owned only by another UID). Writing belongs under `ATRIUM_DATA_DIR` (`/data`).
 
 `samples/hello-go` already uses distroless `nonroot` (65532). You do not need to remap `USER` in the Dockerfile.
 
 Self-hosted apps ignore this section — you own the process and the disk.
+
+### 5.7 Credits and keeping in sync
+
+Every Public API call your app makes uses the installing organisation's shared credit pool. The organisation pays for it, so an app that wastes calls costs your customer money every month. **Design the sync loop before you write it.**
+
+| Call | Credits |
+|---|---:|
+| Successful read (`GET`) | 1 |
+| Successful write (`POST` / `PUT` / `PATCH` / `DELETE`) | 2 |
+| Successful `atrium/logs` within the daily free allowance | 0 (first **500** successful logs per connection per UTC day) |
+| Successful `atrium/logs` over the daily free allowance | 2 |
+| Failed call (4xx / 5xx) | 0 |
+
+What timers cost over a 30-day month:
+
+| Pattern | Credits / month |
+|---|---:|
+| One read every minute | 43,200 |
+| One read every 5 minutes | 8,640 |
+| One read every 15 minutes | 2,880 |
+| One read every hour | 720 |
+| Re-reading 20 items every minute | 864,000 |
+| A failing read every 25 seconds that writes an error log each time | ~177,000 (failed reads are free; logs after the first 500/day cost 2) |
+
+The last two rows are real patterns from apps we have seen. They are the two mistakes to avoid.
+
+#### Find out what changed (in order of preference)
+
+1. **Events.** If an event covers it, subscribe in `triggers.events` (§3.4) and do no polling at all. `message.created` tells you which conversation has a new message and who sent it, `maintenance.created` covers new issues, and the `tenancy.*`, `onboarding.*`, `property.updated` and `room.availability.changed` events cover the rest. Read only the record the event names.
+2. **Change filters.** Otherwise poll a list with a "changed since" filter. When the whole poll finishes successfully, save the time it **started** (not when it finished), and pass that time minus a minute of overlap next time, so records changed while the poll ran are not missed. If the list returns ids and you then read each record, only advance that checkpoint after those follow-up reads finish (or keep failed references to retry). Treat a skipped `400` and a forgotten `404` as finished work, not as open retries.
+3. **Newest-first paging.** If there is no filter, sort newest first. Remember a boundary from the last **fully completed** poll (for example the oldest id or timestamp you fully processed). On the next poll, skip rows you have already handled, but keep going until you reach that boundary so an older row is not permanently skipped if a previous poll stopped mid-page.
+
+| Resource | How to find what changed |
+|---|---|
+| Conversation messages | Event `message.created`. Fallback: `GET /conversations?afterTime=` then read messages only for the conversations it returns (advance the checkpoint only after those reads finish, or retry failed conversation refs) |
+| Maintenance issues | Event `maintenance.created`; `GET /maintenance?updatedAfter=` |
+| Viewings | `GET /viewings?updatedAfter=` |
+| Tenancies | Events `tenancy.*`; `GET /tenancies?updatedAfter=` |
+| Properties, rooms, property ownerships | Event `property.updated` / `room.availability.changed`; `GET /properties`, `/rooms`, `/property-ownerships` with `updatedAfter=` |
+| Rent due records | `GET /rent-due-records?updatedAfter=` |
+| Property info boxes | `GET /info-boxes/property/{propertyReference}?updatedAfter=` |
+| Onboarding | Events `onboarding.*` |
+| Organisation public details and logo | Event `organisation.updated`, then `GET /organisation` |
+| Leads | No filter yet: `GET /leads?sortColumn=Date&sortOrder=Desc`, page newest first, and stop only at the boundary from your last fully completed poll |
+
+#### Rules for any loop
+
+- **Never re-read every item on a timer.** Find what changed first (above), then read only those items.
+- **Minimum intervals when you must poll:** 5 minutes for messaging, 15 minutes for lists, hourly for reports and summaries. COHO schedules for private apps are already capped at hourly (§2). If you run your own timer, the same intervals apply.
+- **Keep the tracked set small.** Stop following an item once it is finished (viewing booked or cancelled, issue resolved, conversation archived) or after 14 days with no change.
+- **`404` means gone.** Remove the reference from your saved state and never request it again.
+- **`400` means the input is wrong.** Fix the input or skip the record. Do not retry it.
+- **Save references only after success.** Store a conversation or record reference only after the create call returns 2xx.
+- **Failed polls count.** A poll that fails still waits the minimum interval before the next try.
+- **Back off on repeated failure.** After 5 consecutive failures on the same call, try at most hourly until one succeeds. On `429`, wait for `Retry-After` (§7).
+- **Log once per problem per day** (§5.2).
+
+#### Usage check before you ship
+
+Before converting a Draft (step 6 of the builder workflow) or sending a hosted update, list every timer, schedule and event handler in the app. For each one, write down how often it runs, the calls it makes each run (reads and writes) and the credits per month. Show that to the builder. Rework the design if any line:
+
+- polls more often than the minimum intervals above (event handlers run when events arrive; they still need a credit estimate);
+- reads every item of a list it has already seen;
+- retries a `404` or `400`;
+- logs inside a loop;
+- or comes to more than 10,000 credits a month without the builder agreeing to it.
 
 ---
 
@@ -631,12 +731,12 @@ signed launch URL (`GET`, empty body) with:
 | `theme` | Opening manager's COHO UI theme: `light` or `dark` (from persisted `User.DarkMode`, not OS preference). Covered by `atriumSignature` — use for first paint. |
 | `atriumSignature` | HMAC over the launch GET (same scheme as other signed GETs) |
 
-Verify `atriumSignature` the same way as other signed GETs. Read person/org from the usage JWT claims (`personReference`, `organisationReference`, `connectionReference`) after verifying it with COHO — do not trust unsigned query params for identity. `theme` is a UI hint only (safe after signature verify); it is not an auth claim.
+Verify `atriumSignature` the same way as other signed GETs. The signature covers the whole launch query, including `atriumUsageToken`, so once it verifies you know COHO issued that token for this launch: decode it and read the opening manager and organisation from its claims (`personReference`, `organisationReference`, `connectionReference`), and check its `connectionReference` matches the query. Do not trust unsigned query params for identity. `theme` is a UI hint only (safe after signature verify); it is not an auth claim.
 
 You must:
 
-- Send `Content-Security-Policy: frame-ancestors …` using **`ATRIUM_FRAME_ANCESTORS`** when set (do not use a bare `*`). On Atrium Hosting, COHO injects **one** Store origin for that environment into the container — treat it as the source of truth. The same Docker image works everywhere because each env gets its own value; a domain move is a Hosting redeploy + re-provision, not an app rebuild.
-- Use **`ATRIUM_PARENT_ORIGIN`** as the exact target for `atrium.quickView.close` postMessage (Hosting sets it to the same origin as `ATRIUM_FRAME_ANCESTORS`).
+- Send `Content-Security-Policy: frame-ancestors …` using **`ATRIUM_FRAME_ANCESTORS`** when set (do not use a bare `*`). On Atrium Hosting, COHO injects the Store parent(s) for that environment into the container — treat it as the source of truth (soft-launch may be a space-separated pair). The same Docker image works everywhere because each env gets its own value; a domain move is a Hosting redeploy + re-provision, not an app rebuild.
+- Use **`ATRIUM_PARENT_ORIGIN`** as the exact target for `atrium.quickView.close` postMessage (always a single origin; Hosting sets it to the parent managers currently open from).
 - Treat the page as **third-party chrome** — no requirement to match COHO CSS.
 - Do not render the app's name as a page title. COHO's header above the iframe already shows it from the Store listing, so an `h1` with the name shows it twice. Start the page with its first panel.
 - Never put the API key or signing secret in the query string. The launch signature is not a substitute for checking method, path, and connection.
@@ -647,14 +747,14 @@ You must:
 
 `lifecycle.setup` does **not** carry iframe parents (connect is the wrong place to pin CSP — a domain move should not require reconnect). Hosting injects `PORT`, `ATRIUM_DATA_DIR`, `ATRIUM_SETUP_SECRET`, `ATRIUM_FRAME_ANCESTORS`, and `ATRIUM_PARENT_ORIGIN` into the container at provision time.
 
-When **self-hosting**, you set both env vars yourself. They are always the **same** value: the Store / manager SPA origin for the COHO environment you are embedded from. Do **not** hardcode a multi-environment list into the image, and do not use `*`.
+When **self-hosting**, you set both env vars yourself. Prefer matching what Hosting injects for that environment. Do **not** hardcode a multi-environment list into the image, and do not use `*`.
 
 Use **one image, different process env per deployment** (same pattern as Hosting). Playground and production are not different apps or codebases — flip the two vars (and the usual secrets / API base) when you cut over.
 
-| COHO environment | Set both vars to |
-|---|---|
-| **Playground** | `https://playground.coho.life` |
-| **Production** | `https://coho.life` |
+| COHO environment | `ATRIUM_FRAME_ANCESTORS` | `ATRIUM_PARENT_ORIGIN` |
+|---|---|---|
+| **Playground** | `https://playground.coho.life` | `https://playground.coho.life` |
+| **Production** (soft-launch) | `https://app.coho.management https://coho.life` | `https://coho.life` |
 
 Example for a Playground self-host deploy:
 
@@ -663,7 +763,7 @@ export ATRIUM_FRAME_ANCESTORS=https://playground.coho.life
 export ATRIUM_PARENT_ORIGIN=https://playground.coho.life
 ```
 
-These match what Atrium Hosting injects for that environment today. If COHO moves a Store host, Hosting apps are re-provisioned automatically; self-hosted apps update the two env vars and restart — no reconnect required.
+If COHO moves a Store host, redeploy Atrium Hosting (updates the provisioner env) and re-provision each hosted app so tasks pick up the new inject; self-hosted apps update the two env vars and restart — no reconnect required.
 
 ### Runtime secrets (Hosting)
 
@@ -674,7 +774,7 @@ Third-party API keys and other process env that must not live in git belong in *
 - **Shape:** full-replace map of `NAME=value` keys (`^[A-Z][A-Z0-9_]{0,63}$`, max 32 keys). Empty body clears all keys.
 - **Read:** list endpoints return **names only** — values are write-only — plus `missingRequiredKeys` when the manifest declares required entries that are unset.
 - **Inject:** on every provision, each key is injected as container env from the per-app Secrets Manager document (alongside `SetupSecret`). Saving or deleting on a Ready hosted app re-provisions so the running task picks up the map.
-- **Manifest (optional):** declare expected keys in `runtimeEnv: [{ "name": "TAWK_API_KEY", "secret": true, "description": "…", "required": true }]`. Required keys must be set before a Ready hosted app can re-provision (Update / regenerate setup secret / runtime-env save).
+- **Manifest (optional):** declare expected keys in `runtimeEnv: [{ "name": "TAWK_API_KEY", "secret": true, "description": "…", "required": true }]`. Required keys must be set before a Ready hosted app can re-provision (Update / regenerate setup secret / runtime-env save). The first provision starts before keys can be set, so an app whose container needs a required key fails its first run; saving the missing required keys on that Failed app re-provisions it automatically.
 - **Reserved:** `PORT`, `ATRIUM_*`, `AWS_*`, `ECS_*`, and a short list of OS names cannot be set.
 - **Self-host:** set the same names on your process; COHO does not inject them.
 
@@ -726,6 +826,7 @@ Register and edit your listing in the Store (Build an app / Edit listing): icon,
 
 The Store shows each app as a card. The card picture is the app's **first screenshot**, with the app name over a fade at the bottom. An app with no screenshot gets a coloured card based on its name, so it still looks tidy, but a screenshot shows people what they are getting.
 
+- **Category** must be exactly one of: **Lettings**, **Money**, **Property**, **People**, **Compliance**, **Insight**. Anything else (for example "Productivity") is rejected on register or listing update. Leave it blank only when you are not setting a category yet.
 - Make the first screenshot the screen that best shows what the app does. 1440 x 900 works well.
 - Keep the key content in the top two thirds. The bottom third fades to a dark colour behind the app name.
 - Show the app itself, not a sign-in, error or empty screen.
@@ -733,7 +834,7 @@ The Store shows each app as a card. The card picture is the app's **first screen
 - The icon is a square PNG, at least 512 x 512, and the picture fills the whole canvas. Do not add rounded corners, a border, a shadow or padding, and do not put a rounded icon on a coloured square: the corners would show. Transparent corners show the card colour behind. COHO rounds the corners itself.
 - **Always supply an icon** when registering or editing a listing, unless one is already on the app. With no icon, the Store shows the app's initials on a coloured tile (e.g. "AL", "CB"). That fallback is temporary scaffolding only - create and upload a real icon before you invite anyone to try the app in COHO (Default builder workflow step 4; Your Store card below).
 - The Build an app form warns when an icon has obvious corners.
-- Before a **public** listing can be approved, fill company-level disclosures once on the publisher profile (country, support site and hours, privacy policy URL, sub-processors URL, licence — Atrium standard or your own terms URL), plus app-level fields on Edit listing: data location (COHO-built apps default to AWS London when blank), a plain-English reason for each requested permission, name/icon/description/screenshots. Follow the field limits shown in Edit listing; the published [listing guidelines](https://coho.life/legal/atrium-app-review-listing-guidelines/) are the product rules.
+- Before a **public** listing can be approved, fill company-level disclosures once on the publisher profile (country, support site and hours, privacy policy URL, sub-processors URL, licence — Atrium standard or your own terms URL), plus app-level fields on Edit listing: data location (required — say where the app stores and processes data, for example AWS London), a plain-English reason for each requested permission, name/icon/description/screenshots. Follow the field limits shown in Edit listing; the published [listing guidelines](https://coho.life/legal/atrium-app-review-listing-guidelines/) are the product rules.
 
 ### Developer tools (owner)
 
@@ -751,7 +852,7 @@ Caption in the product: *Only your organisation sees this, because you built the
 
 **Owner view without a connection:** Build an app → Your apps still opens the same app page. Installation-only parts (Settings, Who can open, Diagnostics, Testing, Disconnect, Open app) stay hidden; Developer tools → Hosting / Sharing, Edit listing, and Delete remain available so a failed hosted build is visible before first connect.
 
-There is no separate "Atrium Developers" page and no in-product **Enable Store** button for managers. Store access is an organisation feature flag (developer sandboxes enable it on creation).
+There is no separate "Atrium Developers" page and no in-product **Enable Store** button for managers. Store chrome is available to every organisation.
 
 ### Pricing and payments
 
@@ -787,9 +888,11 @@ Set price on **Build an app** / **Edit listing** (not in listing marketing copy)
 |---|---|---|
 | Public API (`public-api` policy) | 100 requests / minute | Client IP |
 | MCP (`X-Coho-Api-Client` only) | 100 requests / minute | User id, else IP |
-| COHO → your app | Retries on `429` (honours `Retry-After`, capped at 60s); then dead-letter | Per delivery |
+| COHO -> your app | Lifecycle, schedule, and `atrium.test`: retries on `429` (honours `Retry-After`, capped at 60s), then dead-letter. Mapped `event.*`: uses the Public API webhook retry schedule and does not read `Retry-After` (see 3.1). | Per delivery |
 
 There is **no per-connection Atrium quota** yet. Do not assume a private bucket. HTTP `429` from Public API should be retried with backoff, same as COHO retries `429` from you.
+
+Staying under the rate limit is not the same as being cheap: one call a minute is well inside it and still uses 43,200 credits a month. See §5.7.
 
 WAF/IP blocks on the public API hostname still apply. Auth endpoints and Find-a-Home enquiry limits are unrelated to Store apps.
 
