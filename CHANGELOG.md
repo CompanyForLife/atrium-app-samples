@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-11 (2) - page size, daily full reads, detail reads
+
+- Developer spec section 5.7: always request `pageSize=100` on list calls; full reads of reference lists (users, properties, rooms, property ownerships) at most once a day, with start-up counting towards that limit; minimum poll intervals apply only to change-filtered polls, never to full re-reads; keep detail reads and re-read only when an event or change filter says the record changed
+- Timer cost table: full read of a 200-record list hourly at page size 10 vs 100, and daily at 100
+- Usage check counts calls per run as pages x lists (`max(1, ceil(records / pageSize))`) and rejects full reads more than once a day, list calls without `pageSize=100`, and unprompted detail re-reads
+- Event delivery wording: mapped `event.*` deliveries use the organisation webhook retry schedule
+- hello-node `src/sync.js` and AGENTS.md carry the same rules
+- Republish from HouseShare SoT (`4f12ce7425`, #6658)
+
 ## 2026-12-11 - credits and keeping in sync (section 5.7), event payloads, organisation details
 
 - Developer spec section 5.7 "Credits and keeping in sync": credit cost table (1 per read, 2 per write, `atrium/logs` free for the first 500 successful writes per connection per UTC day), what timers cost per month, events first, then `afterTime` / `updatedAfter` change filters, then newest-first paging; per-resource change table; rules for any loop (minimum poll intervals, 404 forget, 400 no retry, back off, log once per problem per day); usage check before you ship

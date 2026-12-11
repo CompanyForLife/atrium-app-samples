@@ -6,7 +6,9 @@
 // The pattern:
 //   1. Prefer events (triggers.events, e.g. message.created). Read only the record the event names.
 //   2. Otherwise poll a list with a "changed since" filter (afterTime / updatedAfter).
-//   3. Never re-read every tracked item on a timer.
+//   3. Never re-read every tracked item on a timer. Always pass pageSize=100 on list calls, read a
+//      full reference list (users, properties, rooms) at most once a day, and keep records you have
+//      read: read one again only when an event or change filter says it changed.
 //   4. 404 means gone: forget the reference. 400 means bad input: do not retry.
 //   5. Back off after repeated failures and log each problem at most once a day.
 //
@@ -14,7 +16,7 @@
 //   if (!shouldPoll(state, 'maintenance', 'list')) return;
 //   const startedAt = markAttempt(state, 'maintenance');
 //   try {
-//     // GET /maintenance?updatedAfter=<changedSince(...)>, or no filter on the first run
+//     // GET /maintenance?pageSize=100&updatedAfter=<changedSince(...)>, or no filter on the first run
 //     await readMaintenanceUpdatedAfter(changedSince(state, 'maintenance'));
 //     markChecked(state, 'maintenance', startedAt);
 //   } catch { markFailed(state, 'maintenance'); }
