@@ -96,7 +96,7 @@ This sample is a **web app** (quick view). That is the default for almost every 
 | `triggers.lifecycle.disconnectPath` | Signed `POST` after credentials are revoked (best-effort). Delete org-scoped data. |
 | `triggers.schedules` | Opt-in. Empty = COHO will not tick you on a cron. Each entry: `key`, `cron` (5-field: minute hour day-of-month month day-of-week; `*`, lists, ranges, steps), `timezone` (IANA, default UTC), `path`. **Private / unreviewed apps:** at most 4 schedules, and no denser than hourly (minute field must be a single value). Reviewed public listings are not capped this way. |
 | `triggers.events` | Opt-in. Unknown keys are ignored until COHO supports them. |
-| `requestedCapabilities` | Catalogue scope ids the app requires (e.g. `conversations.write`). Legacy short names still expand. Connect fails if the connecting person cannot grant every resolved scope. See §8. |
+| `requestedCapabilities` | Catalogue scope ids the app requires (e.g. `conversations.write`). Legacy short names still expand. Connect fails if the connecting person cannot grant every resolved scope. See §8. Also where you ask for the device camera or microphone (`device.camera`, `device.microphone`); see §8.3. |
 | `operations` | Optional. Named endpoints COHO may call on your app through the app-operations gateway (Public API + MCP). See §3.5. Omit or `[]` when unused. |
 | `runtimeEnv` | Optional. Declared Hosting runtime env keys: `[{ "name", "secret", "description", "required" }]`. Values are set via the runtime-env API, not in the manifest. Required keys must be set before a Ready hosted app re-provisions. See [Runtime secrets (Hosting)](#runtime-secrets-hosting). |
 | `config.schemaPath` / `getPath` / `putPath` | Optional app-owned **light** prefs only (a handful of scalars). Store proxies signed GET/PUT. Omit when unused. Serious UI is quick view, not this form. |
@@ -957,6 +957,51 @@ Missing scope returns **403**. Stacked `[RequirePublicApiScope]` attributes on o
 - WhatsApp is billed by Meta to the landlord (no COHO credit balance). COHO credits (SMS and other types) are on `GET /organisation/credits` (optional `?type=SMS`). Optional SMS cost preview: `POST /organisation/sms-credit-quote` with telephone numbers and `body` (COHO returns `numSmsSegments` and `creditsRequired`).
 - Tenant `messagingRestricted` is exposed on tenants and conversation recipients. Create and sent replies refuse restricted housemates (maintenance threads stay writable).
 - Drafts: `POST .../messages` with `status: draft` returns 201. List with `includeDrafts=true`. Delete with `DELETE .../messages/{messageGuid}` (drafts only). Promote/send a draft with `PATCH .../messages/{messageGuid}` (`status: sent`, optional body update). Drafts do not bump thread activity until promoted and stay out of the default Sent-only list.
+
+### 8.3 Camera and microphone
+
+COHO blocks the camera and microphone inside your app's frame unless your manifest asks for them. If your UI uses `navigator.mediaDevices.getUserMedia` (an in-app camera, barcode scanning, short video or voice notes), add the device access you need to `requestedCapabilities`:
+
+```json
+"requestedCapabilities": ["inventory.write", "device.camera", "device.microphone"]
+```
+
+| Id | Lets the app | Shown to managers as |
+|---|---|---|
+| `device.camera` | Use the device camera (`getUserMedia({ video: true })`) | Use the camera on this device |
+| `device.microphone` | Use the device microphone (`getUserMedia({ audio: true })`), including the sound on a video recording | Use the microphone on this device |
+
+Ask only for what you use. A video with sound needs both.
+
+**What happens next**
+
+- These are not API scopes. They never appear on your `apiKey` and do not change what the Public API lets you do.
+- The Store listing and Connect screen list them with your scopes, so the manager agrees to them when they connect.
+- If you add device access to an app that is already connected, it waits for a manager to approve it, the same as a new scope. Until then the app shows as needing approval and cannot be opened.
+- Once granted, COHO gives your frame `allow="camera"` and/or `allow="microphone"`, in the browser and in the COHO mobile app (Android and iOS). If you remove the id from the manifest, the frame loses that access again.
+- The browser or phone still asks the user the first time. The prompt names COHO, not your app.
+- Public listings: Edit listing has no reason field for device access yet, so say in the listing description what the app uses the camera or microphone for. COHO review checks it.
+
+**Handle refusal**
+
+The user can say no, and older COHO mobile app versions cannot pass the camera through. Catch `NotAllowedError` (and `NotFoundError` when there is no camera) and fall back, for example to `<input type="file" accept="image/*" capture="environment">`, which opens the phone's own camera:
+
+```js
+async function startCamera(video) {
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment' },
+    });
+    await video.play();
+    return true;
+  } catch (error) {
+    // NotAllowedError: not granted in COHO or refused by the user. NotFoundError: no camera.
+    return false; // show the file-input fallback instead
+  }
+}
+```
+
+Give your `<video>` element `playsinline` and `muted` so the preview plays inside the page on iPhone. `getUserMedia` only works on HTTPS (or `localhost` while developing). The Store guided manifest form does not show device ids yet: edit the manifest JSON to add them.
 
 ---
 

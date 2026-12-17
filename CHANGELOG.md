@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-17 - camera and microphone (section 8.3)
+
+- Developer spec section 8.3 "Camera and microphone": request `device.camera` and/or `device.microphone` in `requestedCapabilities` to use `getUserMedia` inside the frame; without them COHO blocks both
+- These are not API scopes: they never appear on the `apiKey`; the Store listing and Connect screen show them; adding one to a connected app waits for manager approval before the app opens
+- Handling refusal (`NotAllowedError` / `NotFoundError`) with a file-input fallback, `playsinline` + `muted` previews for iPhone, and HTTPS requirement
+- Manifest table: `requestedCapabilities` row mentions the device ids
+- From HouseShare #6741 (DEV-3755)
+
 ## 2026-12-11 (2) - page size, daily full reads, detail reads
 
 - Developer spec section 5.7: always request `pageSize=100` on list calls; full reads of reference lists (users, properties, rooms, property ownerships) at most once a day, with start-up counting towards that limit; minimum poll intervals apply only to change-filtered polls, never to full re-reads; keep detail reads and re-read only when an event or change filter says the record changed
