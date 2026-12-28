@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-28 - new lead events and filters, camera and microphone, owner notes
+
+- Events: new `lead.created` key and payload (section 3.4); delivery needs the `leads.read` scope
+- Section 5.7: leads now have a change filter. Use `lead.created` for new leads and `GET /leads?updatedAfter=` for edits, instead of paging newest first. Apps that already keep a copy of leads need one full read when they switch
+- Section 8.3 "Camera and microphone": request `device.camera` and/or `device.microphone` in `requestedCapabilities` to use `getUserMedia` inside the frame; without them COHO blocks both. These are not API scopes, and adding one to a connected app waits for manager approval. Works in the browser now; the COHO mobile app needs a version later than 1.32.7. Covers handling refusal with a file-input fallback
+- Public API notes: `organisationReference` on `GET /v1.1/public/organisation`, `search` on `GET /v1.1/public/guarantors`, and property owner notes (list, add, edit, delete)
+- Email threads sent through a manager's connected Outlook or Gmail mailbox are not available to app connections
+- Rate limits: the Public API limit is 100 requests / minute per API key user, plus 800 requests / minute per organisation
+- Icon guidance: the icon's main colours colour the glow shown while the app opens
+- Republish from HouseShare SoT (`bfb6315174`)
+
 ## 2026-12-11 (2) - page size, daily full reads, detail reads
 
 - Developer spec section 5.7: always request `pageSize=100` on list calls; full reads of reference lists (users, properties, rooms, property ownerships) at most once a day, with start-up counting towards that limit; minimum poll intervals apply only to change-filtered polls, never to full re-reads; keep detail reads and re-read only when an event or change filter says the record changed
