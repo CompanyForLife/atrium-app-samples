@@ -96,7 +96,7 @@ This sample is a **web app** (quick view). That is the default for almost every 
 | `triggers.lifecycle.disconnectPath` | Signed `POST` after credentials are revoked (best-effort). Delete org-scoped data. |
 | `triggers.schedules` | Opt-in. Empty = COHO will not tick you on a cron. Each entry: `key`, `cron` (5-field: minute hour day-of-month month day-of-week; `*`, lists, ranges, steps), `timezone` (IANA, default UTC), `path`. **Private / unreviewed apps:** at most 4 schedules, and no denser than hourly (minute field must be a single value). Reviewed public listings are not capped this way. |
 | `triggers.events` | Opt-in. Unknown keys are ignored until COHO supports them. |
-| `requestedCapabilities` | Catalogue scope ids the app requires (e.g. `conversations.write`). Legacy short names still expand. Connect fails if the connecting person cannot grant every resolved scope. See §8. |
+| `requestedCapabilities` | Catalogue scope ids the app requires (e.g. `conversations.write`). Legacy short names still expand. Connect fails if the connecting person cannot grant every resolved scope. See §8. Also where you ask for the device camera or microphone (`device.camera`, `device.microphone`); see §8.3. |
 | `operations` | Optional. Named endpoints COHO may call on your app through the app-operations gateway (Public API + MCP). See §3.5. Omit or `[]` when unused. |
 | `runtimeEnv` | Optional. Declared Hosting runtime env keys: `[{ "name", "secret", "description", "required" }]`. Values are set via the runtime-env API, not in the manifest. Required keys must be set before a Ready hosted app re-provisions. See [Runtime secrets (Hosting)](#runtime-secrets-hosting). |
 | `config.schemaPath` / `getPath` / `putPath` | Optional app-owned **light** prefs only (a handful of scalars). Store proxies signed GET/PUT. Omit when unused. Serious UI is quick view, not this form. |
@@ -235,6 +235,7 @@ Published event keys (subscribe via `triggers.events`; delivery requires the Sto
 | `maintenance.created` | A maintenance issue is created (including convert-from-conversation) |
 | `message.created` | A conversation message is saved as Sent (references only; no body) |
 | `organisation.updated` | The organisation's public details change (company name, public email, public telephone, website or logo), from the manager settings screens or `PATCH /v1.1/public/organisation` |
+| `lead.created` | A lead is created (manager, enquiry form, Public API, viewing request, and other create paths that save a new lead row) |
 | `atrium.test` | Manager hits **Run test** in the Store (not a domain event) |
 
 The catalogue will grow. Ignore unknown keys.
@@ -243,9 +244,9 @@ The catalogue will grow. Ignore unknown keys.
 
 Connect materialises a connection-owned webhook subscription for mapped domain event keys. Existing installs are backfilled on the next delivery attempt if the endpoint is missing.
 
-Mapped domain events are delivered through COHO's organisation webhook delivery (each delivery is recorded, uses the same long retry schedule as organisation webhooks, and can be replayed by COHO support). The POST still uses the Atrium envelope and `X-Atrium-*` signing with the connection `signingSecret`. Delivery also requires the connection API key to hold the matching read scope (`conversations.read`, `tenancies.read`, `onboarding.read`, `properties.read`, `maintenance.read`, or `organisation.read`). The Store guided manifest builder auto-adds that matching read scope to `requestedCapabilities` when you tick an event checkbox (so delivery is not skipped after connect).
+Mapped domain events are delivered through COHO's organisation webhook delivery (each delivery is recorded, uses the same long retry schedule as organisation webhooks, and can be replayed by COHO support). The POST still uses the Atrium envelope and `X-Atrium-*` signing with the connection `signingSecret`. Delivery also requires the connection API key to hold the matching read scope (`conversations.read`, `tenancies.read`, `onboarding.read`, `properties.read`, `maintenance.read`, `organisation.read`, or `leads.read`). The Store guided manifest builder auto-adds that matching read scope to `requestedCapabilities` when you tick an event checkbox (so delivery is not skipped after connect).
 
-Public catalogue mapping: `message.created` -> `conversation.message_sent`; other domain keys use the same string as the Public API event type (`tenancy.started`, `tenancy.ended`, `tenancy.updated`, `onboarding.updated`, `onboarding.completed`, `onboarding.cancelled`, `property.updated`, `room.availability.changed`, `maintenance.created`, `organisation.updated`).
+Public catalogue mapping: `message.created` -> `conversation.message_sent`; other domain keys use the same string as the Public API event type (`tenancy.started`, `tenancy.ended`, `tenancy.updated`, `onboarding.updated`, `onboarding.completed`, `onboarding.cancelled`, `property.updated`, `room.availability.changed`, `maintenance.created`, `organisation.updated`, `lead.created`).
 
 `atrium.test`, schedules, and lifecycle webhooks are sent directly, with the shorter retry rules in the response table above.
 
@@ -326,6 +327,21 @@ Public catalogue mapping: `message.created` -> `conversation.message_sent`; othe
 
 `updatedFields` lists the public detail fields that changed, using the `GET /v1.1/public/organisation` names: `companyName`, `publicEmail`, `publicTelephoneNumber`, `website`, `logoUrl`. Values are not in the payload: re-read `GET /v1.1/public/organisation` (no scope needed) when a field you show has changed.
 
+`event.lead.created`:
+
+```json
+{
+  "leadGuid": "00000000-0000-0000-0000-000000000001",
+  "leadDate": "2026-10-05T08:00:00Z",
+  "createdAt": "2026-10-05T08:00:00Z",
+  "leadSourceName": "Website",
+  "automaticallyAdded": false,
+  "conversationReference": null
+}
+```
+
+`leadGuid` is the Public API lead Guid (`GET /v1.1/public/leads/{guid}`). `leadDate` is set once at creation and does not change when the lead is edited or reopened. Contact details are not in the payload: re-fetch the lead. `conversationReference` is only set when the lead already has a linked conversation at create time.
+
 `senderRole`: `applicant` | `housemate` | `manager` | `individual` | `supplier` | `owner` | `frontDesk` | `other`. `contextType`: `message` | `maintenance` | `onboarding` | `moveOut` | `lead` | `viewing` (historic) | `other`. `propertyReference` is null when the conversation has no property. Filter on these fields before you call the Public API: most apps only need to read the messages of one conversation, and only when the sender is someone they care about.
 
 `schedule.<key>` (COHO cron tick):
@@ -392,6 +408,7 @@ The Store shows healthy / degraded / paused with the latest message. Catalogue l
 - OpenAPI: [`/openapi/public-1.1.json`](https://api.coho.life/openapi/public-1.1.json) — authoritative for request/response shapes (agents should read this JSON, not the Scalar HTML UI at `/scalar`)
 - Use Guids / references from the API — never database integer ids.
 - `GET /v1.1/public/conversations?afterTime=` returns conversations whose last activity is after that UTC time.
+- Email threads sent through a manager's connected Outlook or Gmail mailbox are not available to app connections: they are left out of conversation lists, and reading, sending, patching or archiving them returns 404. Microsoft and Google do not allow that mail to be passed to third-party apps. Organisation API keys are not affected.
 - Conversation messages include `medium` and `isAutomated`. `isAutomated` is `true` only when the sender is an App Connection principal (Store-connected app). Organisation API keys are not app connections, so they return `false`. Stamp automated replies by sending with the API key from an installed Atrium app connection.
 - `POST /v1.1/public/conversations` accepts `medium` `COHO_MESSENGER` (default), `EMAIL`, `SMS`, or `WHATSAPP`. Email/SMS broadcasts require `AllowReplies=false`. SMS send calculates segments and debits landlord SMS credits server-side (optional `GET /organisation/credits?type=SMS` and `POST /organisation/sms-credit-quote` with `body` to inspect cost). There is no client `SmsSettings` field on create. WhatsApp needs an active org connection.
 - `GET /v1.1/public/conversations/{reference}/messages?includeDrafts=true` includes Draft messages; `DELETE .../messages/{messageGuid}` removes a draft; `PATCH .../messages/{messageGuid}` updates a draft and/or promotes it to Sent.
@@ -405,8 +422,9 @@ The Store shows healthy / degraded / paused with the latest message. Catalogue l
 - Info boxes expose `managedByApp`. Only the creating App Connection (same Atrium app) may patch or delete an app-owned box; other apps receive 403.
 - `POST /v1.1/public/organisation/notify-managers` sends an in-app notification (`organisation.write`) with a same-origin `linkPath` starting with `/`. Example deep link to the connection's My apps page: `/manage/o/<organisationReference>/atrium?tab=my-apps&connection=<connectionReference>` (do not prefix `/app` in `linkPath`; COHO adds the web base). That opens the manage page for the connection; it does not auto-launch quick view.
 - `PUT /v1.1/public/atrium/connection/badge` with `{ "count": 0..99 }` sets an app-owned content badge on that connection's My apps / dock tile (`0` clears). Auth is the connection API key (same as `atrium/logs`). Integer only — no tenant names or copy. This is separate from platform attention (pending permissions, unhealthy, and so on). Live manager sessions update over websocket; there is no poll-into-the-app route.
-- `GET /v1.1/public/organisation` returns the organisation's public details, including `logoUrl` (public URL, null when no logo). `PATCH /v1.1/public/organisation` (`organisation.write`) updates any of `companyName`, `publicEmail`, `publicTelephoneNumber`, `website` and `logoImage`; omit a field to keep it. Send `""` to clear the public email, telephone number or website. Clearing `companyName` stores the legal company name instead (refused when there is none). It uses the same checks as the manager Company Settings screen: email format, UK or international phone format, and a real website address (`agency.co.uk` is stored as `https://agency.co.uk`; emails and `ftp:`/`javascript:` are refused). To set the logo: (1) `GET /v1.1/public/files/presigned-upload-url?filename=logo.png&fileType=image/png`; (2) `PUT` the bytes to `presignedUrl` with header `Content-Type: image/png` (the URL lasts 10 minutes); (3) `PATCH /v1.1/public/organisation` with `"logoImage": [{ "key": "<key from step 1>", "originalFilename": "logo.png", "type": "image" }]` within 7 days (same promote path as other Public API images and the manager organisation logo). `logoImage` is a one-item array so `"logoImage": []` (or `[{ "deleted": true }]`) can clear the current logo; omit/null keeps it. The response is the updated organisation; the change shows in COHO history and fires `organisation.updated` (section 3.4).
-- `GET /v1.1/public/guarantors` pages organisation guarantor details (`tenancies.read`). Org-wide Right to Rent remains `GET /v1.1/public/right-to-rent/report`.
+- `GET /v1.1/public/organisation` returns the organisation's public details, including `logoUrl` (public URL, null when no logo) and `organisationReference` (the reference used in COHO web addresses, for example `/manage/o/{organisationReference}/leads/{leadGuid}`). `PATCH /v1.1/public/organisation` (`organisation.write`) updates any of `companyName`, `publicEmail`, `publicTelephoneNumber`, `website` and `logoImage`; omit a field to keep it. Send `""` to clear the public email, telephone number or website. Clearing `companyName` stores the legal company name instead (refused when there is none). It uses the same checks as the manager Company Settings screen: email format, UK or international phone format, and a real website address (`agency.co.uk` is stored as `https://agency.co.uk`; emails and `ftp:`/`javascript:` are refused). To set the logo: (1) `GET /v1.1/public/files/presigned-upload-url?filename=logo.png&fileType=image/png`; (2) `PUT` the bytes to `presignedUrl` with header `Content-Type: image/png` (the URL lasts 10 minutes); (3) `PATCH /v1.1/public/organisation` with `"logoImage": [{ "key": "<key from step 1>", "originalFilename": "logo.png", "type": "image" }]` within 7 days (same promote path as other Public API images and the manager organisation logo). `logoImage` is a one-item array so `"logoImage": []` (or `[{ "deleted": true }]`) can clear the current logo; omit/null keeps it. The response is the updated organisation; the change shows in COHO history and fires `organisation.updated` (section 3.4).
+- `GET /v1.1/public/guarantors` pages organisation guarantor details (`tenancies.read`). Optional `search` matches guarantor name, email, or phone (`07...` and `+44...` both match). Org-wide Right to Rent remains `GET /v1.1/public/right-to-rent/report`.
+- Property owner notes: `GET /v1.1/public/property-owners/{ownerReference}/history` lists them (`property_ownership.read`). `POST /v1.1/public/notes` with `scope: "propertyOwner"` and `propertyOwnerReference` adds one (`notes.write` and `property_ownership.write`), and `PATCH` or `DELETE` on a `history/{historyGuid}` owner note also needs `property_ownership.write`. Owner notes are manager-only, so tenants, suppliers, and owners never see them.
 - Creating or converting a maintenance issue returns `tenantUrl` only when the issue is shared with the tenant.
 - Maintenance issues include `assignedOrganisationPersonGuid`, `supplierGuid` and `updated`; `GET maintenance` accepts `detailedStatuses`. Viewings include their state (`agreedDate`, `invitedByManager`, `applicantResponse`, `managerResponse`, `outcome`, `proposedDateSet`), assignee and timestamps. Tenancy tenants include `cohoAccountStatus` and `dateInvitedToCoho`. `GET organisation/users` includes `personReference`, which matches the usage token's `personReference` claim.
 
@@ -665,7 +683,7 @@ The "re-reading 20 items" and "failing read" rows are real patterns from apps we
 
 #### Find out what changed (in order of preference)
 
-1. **Events.** If an event covers it, subscribe in `triggers.events` (§3.4) and do no polling at all. `message.created` tells you which conversation has a new message and who sent it, `maintenance.created` covers new issues, and the `tenancy.*`, `onboarding.*`, `property.updated` and `room.availability.changed` events cover the rest. Read only the record the event names.
+1. **Events.** If an event covers it, subscribe in `triggers.events` (§3.4) and do no polling at all. `message.created` tells you which conversation has a new message and who sent it, `maintenance.created` covers new issues, `lead.created` covers new leads, and the `tenancy.*`, `onboarding.*`, `property.updated` and `room.availability.changed` events cover the rest. Read only the record the event names.
 2. **Change filters.** Otherwise poll a list with a "changed since" filter. When the whole poll finishes successfully, save the time it **started** (not when it finished), and pass that time minus a minute of overlap next time, so records changed while the poll ran are not missed. If the list returns ids and you then read each record, only advance that checkpoint after those follow-up reads finish (or keep failed references to retry). Treat a skipped `400` and a forgotten `404` as finished work, not as open retries.
 3. **Newest-first paging.** If there is no filter, sort newest first. Remember a boundary from the last **fully completed** poll (for example the oldest id or timestamp you fully processed). On the next poll, skip rows you have already handled, but keep going until you reach that boundary so an older row is not permanently skipped if a previous poll stopped mid-page.
 
@@ -680,7 +698,7 @@ The "re-reading 20 items" and "failing read" rows are real patterns from apps we
 | Property info boxes | `GET /info-boxes/property/{propertyReference}?updatedAfter=` |
 | Onboarding | Events `onboarding.*` |
 | Organisation public details and logo | Event `organisation.updated`, then `GET /organisation` |
-| Leads | No filter yet: `GET /leads?sortColumn=Date&sortOrder=Desc`, page newest first, and stop only at the boundary from your last fully completed poll |
+| Leads | Event `lead.created` for new leads; `GET /leads?updatedAfter=` for edits to the lead itself (status, contact details, its notes field, budget, move-in, archive). History notes, viewings and messages for a lead do not count: use the viewings and conversations rows for those. `archived` is exclusive, so also poll `archived=true&updatedAfter=` to see leads archived since your last poll. Edits made before `updatedAfter` was added to leads were not recorded, so an app that already keeps a copy of leads must do one full read (`archived=false` and `archived=true`) when it switches to this filter |
 
 #### Rules for any loop
 
@@ -841,6 +859,7 @@ The Store shows each app as a card. The card picture is the app's **first screen
 - Show the app itself, not a sign-in, error or empty screen.
 - The card shows the first two lines of the short description, so lead with the benefit.
 - The icon is a square PNG, at least 512 x 512, and the picture fills the whole canvas. Do not add rounded corners, a border, a shadow or padding, and do not put a rounded icon on a coloured square: the corners would show. Transparent corners show the card colour behind. COHO rounds the corners itself.
+- The icon's main colours colour the glow shown while your app opens. A flat icon with one clear colour works best; a mostly white, grey or black icon gets the colour of the app's tile.
 - **Always supply an icon** when registering or editing a listing, unless one is already on the app. With no icon, the Store shows the app's initials on a coloured tile (e.g. "AL", "CB"). That fallback is temporary scaffolding only - create and upload a real icon before you invite anyone to try the app in COHO (Default builder workflow step 4; Your Store card below).
 - The Build an app form warns when an icon has obvious corners.
 - Before a **public** listing can be approved, fill company-level disclosures once on the publisher profile (country, support site and hours, privacy policy URL, sub-processors URL, licence — Atrium standard or your own terms URL), plus app-level fields on Edit listing: data location (required — say where the app stores and processes data, for example AWS London), a plain-English reason for each requested permission, name/icon/description/screenshots. Follow the field limits shown in Edit listing; the published [listing guidelines](https://coho.life/legal/atrium-app-review-listing-guidelines/) are the product rules.
@@ -895,7 +914,7 @@ Set price on **Build an app** / **Edit listing** (not in listing marketing copy)
 
 | Surface | Limit (today) | Partition |
 |---|---|---|
-| Public API (`public-api` policy) | 100 requests / minute | Client IP |
+| Public API (`public-api` policy) | 100 requests / minute per API key user, plus 800 requests / minute per organisation | API key user (client IP only when there is no user) |
 | MCP (`X-Coho-Api-Client` only) | 100 requests / minute | User id, else IP |
 | COHO -> your app | Lifecycle, schedule, and `atrium.test`: retries on `429` (honours `Retry-After`, capped at 60s), then dead-letter. Mapped `event.*`: uses the organisation webhook retry schedule and does not read `Retry-After` (see 3.1). | Per delivery |
 
@@ -957,6 +976,51 @@ Missing scope returns **403**. Stacked `[RequirePublicApiScope]` attributes on o
 - WhatsApp is billed by Meta to the landlord (no COHO credit balance). COHO credits (SMS and other types) are on `GET /organisation/credits` (optional `?type=SMS`). Optional SMS cost preview: `POST /organisation/sms-credit-quote` with telephone numbers and `body` (COHO returns `numSmsSegments` and `creditsRequired`).
 - Tenant `messagingRestricted` is exposed on tenants and conversation recipients. Create and sent replies refuse restricted housemates (maintenance threads stay writable).
 - Drafts: `POST .../messages` with `status: draft` returns 201. List with `includeDrafts=true`. Delete with `DELETE .../messages/{messageGuid}` (drafts only). Promote/send a draft with `PATCH .../messages/{messageGuid}` (`status: sent`, optional body update). Drafts do not bump thread activity until promoted and stay out of the default Sent-only list.
+
+### 8.3 Camera and microphone
+
+COHO blocks the camera and microphone inside your app's frame unless your manifest asks for them. If your UI uses `navigator.mediaDevices.getUserMedia` (an in-app camera, barcode scanning, short video or voice notes), add the device access you need to `requestedCapabilities`:
+
+```json
+"requestedCapabilities": ["inventory.write", "device.camera", "device.microphone"]
+```
+
+| Id | Lets the app | Shown to managers as |
+|---|---|---|
+| `device.camera` | Use the device camera (`getUserMedia({ video: true })`) | Use the camera on this device |
+| `device.microphone` | Use the device microphone (`getUserMedia({ audio: true })`), including the sound on a video recording | Use the microphone on this device |
+
+Ask only for what you use. A video with sound needs both.
+
+**What happens next**
+
+- These are not API scopes. They never appear on your `apiKey` and do not change what the Public API lets you do.
+- The Store listing and Connect screen list them with your scopes, so the manager agrees to them when they connect.
+- If you add device access to an app that is already connected, it waits for a manager to approve it, the same as a new scope. Until then the app shows as needing approval and cannot be opened.
+- Once granted, COHO gives your frame `allow="camera"` and/or `allow="microphone"`, in the browser and in the COHO mobile app (Android and iOS). If you remove the id from the manifest, the frame loses that access again.
+- The browser or phone still asks the user the first time. The prompt names COHO, not your app.
+- Public listings: Edit listing has no reason field for device access yet, so say in the listing description what the app uses the camera or microphone for. COHO review checks it.
+
+**Handle refusal**
+
+The user can say no, and older COHO mobile app versions cannot pass the camera through. Catch `NotAllowedError` (and `NotFoundError` when there is no camera) and fall back, for example to `<input type="file" accept="image/*" capture="environment">`, which opens the phone's own camera:
+
+```js
+async function startCamera(video) {
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment' },
+    });
+    await video.play();
+    return true;
+  } catch (error) {
+    // NotAllowedError: not granted in COHO or refused by the user. NotFoundError: no camera.
+    return false; // show the file-input fallback instead
+  }
+}
+```
+
+Give your `<video>` element `playsinline` and `muted` so the preview plays inside the page on iPhone. `getUserMedia` only works on HTTPS (or `localhost` while developing). The Store guided manifest form does not show device ids yet: edit the manifest JSON to add them.
 
 ---
 
