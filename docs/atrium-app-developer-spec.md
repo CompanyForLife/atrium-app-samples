@@ -997,13 +997,13 @@ Ask only for what you use. A video with sound needs both.
 - These are not API scopes. They never appear on your `apiKey` and do not change what the Public API lets you do.
 - The Store listing and Connect screen list them with your scopes, so the manager agrees to them when they connect.
 - If you add device access to an app that is already connected, it waits for a manager to approve it, the same as a new scope. Until then the app shows as needing approval and cannot be opened.
-- Once granted, COHO gives your frame `allow="camera"` and/or `allow="microphone"`, in the browser and in the COHO mobile app (Android and iOS). If you remove the id from the manifest, the frame loses that access again.
+- Once granted, COHO gives your frame `allow="camera"` and/or `allow="microphone"`. This works in the browser now. COHO mobile app (Android and iOS) versions 1.32.7 and earlier do not support it; support arrives with the next app release. If you remove the id from the manifest, the frame loses that access again.
 - The browser or phone still asks the user the first time. The prompt names COHO, not your app.
 - Public listings: Edit listing has no reason field for device access yet, so say in the listing description what the app uses the camera or microphone for. COHO review checks it.
 
 **Handle refusal**
 
-The user can say no, and older COHO mobile app versions cannot pass the camera through. Catch `NotAllowedError` (and `NotFoundError` when there is no camera) and fall back, for example to `<input type="file" accept="image/*" capture="environment">`, which opens the phone's own camera:
+The user can say no, and COHO mobile app versions 1.32.7 and earlier cannot pass the camera or microphone through. Catch `NotAllowedError` (and `NotFoundError` when there is no camera) and fall back, for example to `<input type="file" accept="image/*" capture="environment">`, which opens the phone's own camera:
 
 ```js
 async function startCamera(video) {
